@@ -1,0 +1,21 @@
+{
+  "fy4_ewaib_sw": {
+    "name": "FY-4 EWAIB LoRa / SW (experimental)",
+    "live": true,
+    "live_cfg": [[1, 0], [2, 0], [3, 0]],
+    "parameters": {
+      "sf": {"type": "int", "value": 9, "name": "Spreading factor"},
+      "bandwidth": {"type": "float", "value": 812500, "name": "LoRa bandwidth (Hz)"},
+      "decoder_threads": {"type": "int", "value": 4, "name": "Candidate decode workers (1-16)"},
+      "live_buffer_seconds": {"type": "float", "value": 4, "name": "Live IQ queue limit (seconds, 1-30)"},
+      "cfo_hz": {"type": "float", "value": 0, "name": "Known CFO correction (Hz)"},
+      "start_timestamp": {"type": "float", "value": 0, "name": "Capture epoch (Unix seconds, 0 = relative)"}
+    },
+    "work": {
+      "baseband": {},
+      "lora_records": {"lora_demod": {"sf": 9, "bandwidth": 812500, "iq_inverted": "both", "ldro": "both"}},
+      "sw_records": {"fy4_ewaib_demod": {}},
+      "files": {"fy4_ewaib_assembler": {}}
+    }
+  }
+}
