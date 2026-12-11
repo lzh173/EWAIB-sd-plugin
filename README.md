@@ -12,6 +12,8 @@ SatDump **1.2.2** integration of the existing lora-gui LoRa decoder and SW file 
 
 The second stage verifies the SW marker, type, fixed packet size or variable chunk length, and metadata name bounds. It preserves the original service bytes. `Prefixed` explicitly describes the one-byte capture-prefix profile. The third stage alone removes that prefix and recovers a missing type-2 tail byte from the following prefix using the copied assembler. This avoids applying recovery twice. The supported prefixed profile is the original fixed capture length: type1 has 63 SW bytes + prefix, type3 has 9 SW bytes + prefix, type2 has one missing SW tail byte + prefix. Full-length prefixed type2 is rejected. A final pending short type2 cannot be recovered without a subsequent prefixed packet; it cannot produce a CRC-valid completed file.
 
+Android NDK cross-compilation is supported through `scripts/build-android.ps1`; see [ANDROID.md](ANDROID.md) for verified arm64 source/core builds, full-plugin SDK requirements and APK packaging. A core build alone is not an installable Android SatDump plugin.
+
 ## Build
 
 C++17, CMake >=3.16 and a compiler matching the target SatDump ABI are required. FFTW3f is optional (portable internal FFT fallback). No network downloads or external services are used. Core tests do not require SatDump:
