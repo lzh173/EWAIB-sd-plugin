@@ -42,7 +42,7 @@ void Module::process(){
 namespace {
 void emit(ProcessingModule* /*unused*/,const Record& r,std::ofstream& f,const std::shared_ptr<dsp::RingBuffer<std::uint8_t>>& fifo,bool streaming){
     auto b=encode(r);if(streaming){if(!fifo||fifo->write(b.data(),static_cast<int>(b.size()))<0)throw std::runtime_error("record output stopped");}
-    else {f.write(reinterpret_cast<const char*>(b.data()),b.size());if(!f)throw std::runtime_error("record output write failed");}
+    if(!streaming||f.is_open()){f.write(reinterpret_cast<const char*>(b.data()),b.size());if(!f)throw std::runtime_error("record output write failed");}
 }
 }
 void Module::run_lora(){
@@ -65,7 +65,7 @@ void Module::run_lora(){
     const bool streaming=input_data_type==DATA_DSP_STREAM;
     std::unique_ptr<IQSource> source;if(!streaming)source=std::make_unique<IQSource>(d_input_file,d_parameters.value("baseband_format",std::string("cf32")));
     if(streaming&&!input_stream)throw std::runtime_error("missing DSP input");
-    std::ofstream out;if(output_data_type==DATA_FILE){out.open(d_output_file_hint+".lora.ewr",std::ios::binary);if(!out)throw std::runtime_error("cannot open LoRa output");d_output_files.push_back(d_output_file_hint+".lora.ewr");}
+    std::ofstream out;if(output_data_type==DATA_FILE||d_parameters.value("save_lora_records",false)){out.open(d_output_file_hint+".lora.ewr",std::ios::binary);if(!out)throw std::runtime_error("cannot open LoRa output");d_output_files.push_back(d_output_file_hint+".lora.ewr");}
     std::vector<std::complex<float>> buffer;buffer.reserve(window+1048576);std::uint64_t base=0,processed=0;std::atomic<std::uint64_t> discarded_window_samples{0};
     std::deque<std::pair<std::uint64_t,std::vector<std::uint8_t>>> recent;
     const int requested_workers=d_parameters.value("decoder_threads",static_cast<int>(std::min(4u,std::max(1u,std::thread::hardware_concurrency()/2))));
@@ -147,7 +147,7 @@ void Module::run_records(){
     std::ifstream in;if(input_data_type==DATA_FILE){in.open(d_input_file,std::ios::binary);if(!in)throw std::runtime_error("cannot open records input");}
     Read read=[&](std::uint8_t* p,std::size_t n)->std::size_t{if(input_data_type==DATA_STREAM){if(!input_fifo)throw std::runtime_error("missing FIFO");const int got=input_fifo->read(p,static_cast<int>(n));if(got<0){stop();return 0;}return got;}in.read(reinterpret_cast<char*>(p),n);if(in.bad())throw std::runtime_error("record input I/O failure");return static_cast<std::size_t>(in.gcount());};
     std::ofstream out;
-    if(stage==1&&output_data_type==DATA_FILE){out.open(d_output_file_hint+".sw.ewr",std::ios::binary);if(!out)throw std::runtime_error("cannot open SW output");d_output_files.push_back(d_output_file_hint+".sw.ewr");}
+    if(stage==1&&(output_data_type==DATA_FILE||d_parameters.value("save_sw_records",false))){out.open(d_output_file_hint+".sw.ewr",std::ios::binary);if(!out)throw std::runtime_error("cannot open SW output");d_output_files.push_back(d_output_file_hint+".sw.ewr");}
     lora::Assembler assembler;
     if(stage==2){if(output_data_type!=DATA_FILE)throw std::invalid_argument("assembler only outputs files");std::filesystem::create_directories(d_output_file_hint+"_files");assembler.set_output_directory(std::filesystem::path(d_output_file_hint+"_files"));}
     auto last_summary=std::chrono::steady_clock::now()-std::chrono::seconds(1);

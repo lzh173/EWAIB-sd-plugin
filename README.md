@@ -41,6 +41,8 @@ Alternatively add this directory with `add_subdirectory` in a SatDump source bui
 
 The provided pipeline has steps `baseband`, `lora_records`, `sw_records`, `files` and normal live indices `[[1,0],[2,0],[3,0]]`, following SatDump 1.2.2 `LivePipeline::start`. It deliberately has no network server/client configuration or guessed RF frequency/NORAD entry.
 
+Two independent pipeline checkboxes, `save_lora_records` and `save_sw_records` (both default false), save the live LoRa/SW output as `<output_hint>.lora.ewr` and `<output_hint>.sw.ewr`. These are EWR1 record containers preserving payloads, packet boundaries, timestamps, flags and sample offsets, including Gap and clean End control records; they are not IQ captures or bare concatenated payloads. Normal end closes the files; cancellation may leave a partial capture without End. Disk write failures fail the module instead of silently discarding the capture. Saving adds synchronous disk I/O and can contribute to live overload on slow storage. Offline file-to-file processing still writes these required intermediate files regardless of the switches. Saved captures can be replayed starting at `lora_records` or `sw_records` respectively.
+
 Offline CLI example once the plugin and pipeline are installed:
 
 ```text

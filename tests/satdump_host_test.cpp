@@ -36,10 +36,30 @@ int main(int argc,char**argv){try{
  if(argc<3)fixture(input);
  auto mid=ewaib::FY4EwaibDemod::getInstance(input,out,{});mid->setInputType(DATA_FILE);mid->setOutputType(DATA_FILE);mid->process();need(mid->getOutputs().size()==1,"mid output missing");
  auto tail=ewaib::FY4EwaibAssembler::getInstance(mid->getOutputs()[0],out,{});tail->setInputType(DATA_FILE);tail->setOutputType(DATA_FILE);tail->process();need(!tail->getOutputs().empty(),"file assembly missing");
- auto sm=ewaib::FY4EwaibDemod::getInstance("",out+"_stream",{});auto st=ewaib::FY4EwaibAssembler::getInstance("",out+"_stream",{});
+ auto sm=ewaib::FY4EwaibDemod::getInstance("",out+"_stream",{{"save_sw_records",true}});auto st=ewaib::FY4EwaibAssembler::getInstance("",out+"_stream",{});
  sm->setInputType(DATA_STREAM);sm->setOutputType(DATA_STREAM);st->setInputType(DATA_STREAM);st->setOutputType(DATA_FILE);
  sm->input_fifo=std::make_shared<dsp::RingBuffer<uint8_t>>(1000000);sm->output_fifo=std::make_shared<dsp::RingBuffer<uint8_t>>(1000000);st->input_fifo=sm->output_fifo;sm->input_active=true;st->input_active=true;
  auto a=std::async(std::launch::async,[&]{sm->process();});auto b=std::async(std::launch::async,[&]{st->process();});auto data=bytes(input);need(sm->input_fifo->write(data.data(),data.size())>=0,"write failure");need(a.wait_for(std::chrono::seconds(5))==std::future_status::ready,"mid EOF hang");a.get();need(b.wait_for(std::chrono::seconds(5))==std::future_status::ready,"tail EOF hang");b.get();need(st->getOutputs().size()==tail->getOutputs().size(),"stream output mismatch");need(bytes(st->getOutputs().at(0))==bytes(tail->getOutputs().at(0)),"stream content mismatch");
+ need(sm->getOutputs().size()==1,"SW stream save missing");
+ need(bytes(sm->getOutputs()[0])==bytes(mid->getOutputs()[0]),"saved SW differs from file pipeline");
+ for(bool save:{false,true}){
+  auto probe=ewaib::FY4EwaibDemod::getInstance("",out+(save?"_save_on":"_save_off"),{{"save_sw_records",save},{"save_lora_records",!save}});
+  probe->setInputType(DATA_STREAM);probe->setOutputType(DATA_STREAM);
+  probe->input_fifo=std::make_shared<dsp::RingBuffer<uint8_t>>(1000000);probe->output_fifo=std::make_shared<dsp::RingBuffer<uint8_t>>(1000000);
+  need(probe->input_fifo->write(data.data(),data.size())>=0,"save probe input failed");probe->process();
+  need(probe->getOutputs().size()==(save?1u:0u),"SW save toggle ignored");
+  const auto expected_sw=bytes(mid->getOutputs()[0]);
+  if(save)need(bytes(probe->getOutputs()[0])==expected_sw,"SW tee content mismatch");
+  std::vector<uint8_t> wire(expected_sw.size());
+  need(probe->output_fifo->read(wire.data(),wire.size())==static_cast<int>(wire.size()),"SW tee FIFO length mismatch");
+  need(wire==expected_sw,"SW tee changed FIFO content");
+  const auto empty_iq=out+"_empty.cs8";{std::ofstream empty(empty_iq,std::ios::binary);}
+  auto lora=std::make_shared<ewaib::LoRaDemod>(empty_iq,out+(save?"_lora_on":"_lora_off"),nlohmann::json{{"samplerate",2880000},{"baseband_format","cs8"},{"save_lora_records",save},{"save_sw_records",!save}});
+  lora->setInputType(DATA_FILE);lora->setOutputType(DATA_STREAM);lora->output_fifo=std::make_shared<dsp::RingBuffer<uint8_t>>(1000000);lora->process();
+  need(lora->getOutputs().size()==(save?1u:0u),"LoRa save toggle ignored");
+  ewaib::Record end;end.kind=ewaib::Kind::End;const auto expected=ewaib::encode(end);
+  if(save)need(bytes(lora->getOutputs()[0])==expected,"LoRa save End mismatch");
+ }
  auto cancel=ewaib::FY4EwaibDemod::getInstance("",out+"_cancel",{});cancel->setInputType(DATA_STREAM);cancel->setOutputType(DATA_STREAM);cancel->input_fifo=std::make_shared<dsp::RingBuffer<uint8_t>>(1000000);cancel->output_fifo=std::make_shared<dsp::RingBuffer<uint8_t>>(1000000);cancel->input_active=true;auto c=std::async(std::launch::async,[&]{cancel->process();});cancel->input_fifo->stopReader();need(c.wait_for(std::chrono::seconds(5))==std::future_status::ready,"cancel hang");c.get();cancel->stop();
  auto cascade=ewaib::FY4EwaibDemod::getInstance("",out+"_cascade",{});auto sink=ewaib::FY4EwaibAssembler::getInstance("",out+"_cascade",{});
  cascade->setInputType(DATA_STREAM);cascade->setOutputType(DATA_STREAM);sink->setInputType(DATA_STREAM);sink->setOutputType(DATA_FILE);

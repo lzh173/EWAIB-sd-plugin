@@ -28,7 +28,7 @@ class Class : public Module { public: \
  Class(std::string i,std::string o,nlohmann::json p):Module(i,o,p,Stage){} \
  static std::string getID(){return Id;} \
  std::string getIDM() override{return getID();} \
- static std::vector<std::string> getParameters(){return {"samplerate","baseband_format","sf","bandwidth","cfo_hz","iq_inverted","ldro","start_timestamp","decoder_threads","live_buffer_seconds"};} \
+ static std::vector<std::string> getParameters(){return {"samplerate","baseband_format","sf","bandwidth","cfo_hz","iq_inverted","ldro","start_timestamp","decoder_threads","live_buffer_seconds","save_lora_records","save_sw_records"};} \
  static std::shared_ptr<ProcessingModule> getInstance(std::string i,std::string o,nlohmann::json p){return std::make_shared<Class>(i,o,p);} \
 };
 EWAIB_MODULE(LoRaDemod,"lora_demod",0)
