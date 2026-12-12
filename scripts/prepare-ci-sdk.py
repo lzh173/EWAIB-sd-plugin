@@ -28,9 +28,14 @@ with zipfile.ZipFile(archive) as z:
         for item in z.infolist():
             parts = pathlib.PurePosixPath(item.filename).parts
             start = next((i for i, s in enumerate(parts) if s in ('include', 'bin')), None)
-            if start is None or item.is_dir():
+            if item.is_dir():
                 continue
-            rel = pathlib.PurePosixPath(*parts[start:])
+            if start is None:
+                if not item.filename.lower().endswith('.dll'):
+                    continue
+                rel = pathlib.PurePosixPath('bin', parts[-1])
+            else:
+                rel = pathlib.PurePosixPath(*parts[start:])
             dst = root / pathlib.Path(*rel.parts)
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(z.read(item))
