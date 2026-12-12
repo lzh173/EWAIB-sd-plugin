@@ -14,6 +14,10 @@ The second stage verifies the SW marker, type, fixed packet size or variable chu
 
 Android NDK cross-compilation is supported through `scripts/build-android.ps1`; see [ANDROID.md](ANDROID.md) for verified arm64 source/core builds, full-plugin SDK requirements and APK packaging. A core build alone is not an installable Android SatDump plugin.
 
+## GitHub Actions
+
+The private repository runs portable core tests on Ubuntu and Windows, plus an Android arm64 plugin build against official SatDump 1.2.2 APK libraries and matching source headers. Download `EWAIB-Android-arm64-v8a-SatDump-1.2.2` from a successful run's Artifacts section; it contains the stripped SO, pipeline JSON, guide, license and SHA256SUMS. Artifacts expire after 7 days. Pushes and pull requests run CI except documentation-only changes; `workflow_dispatch` allows manual builds. New pushes cancel an older run on the same ref. Android runtime/RF validation remains separate; Windows CI currently tests the core rather than producing the desktop DLL. No release is published automatically.
+
 ## Build
 
 C++17, CMake >=3.16 and a compiler matching the target SatDump ABI are required. FFTW3f is optional (portable internal FFT fallback). No network downloads or external services are used. Core tests do not require SatDump:

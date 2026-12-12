@@ -1,0 +1,90 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'LICENSE']
+  pull_request:
+    paths-ignore: ['**.md', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure portable core
+        run: cmake -S . -B build/core -DEWAIB_BUILD_PLUGIN=OFF -DEWAIB_USE_FFTW=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build/core --config Release --parallel 2
+      - name: Test
+        run: ctest --test-dir build/core -C Release --output-on-failure
+
+  android:
+    name: Android arm64 plugin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch matching host headers
+        uses: actions/checkout@v4
+        with:
+          repository: SatDump/SatDump
+          ref: '1.2.2'
+          path: build/satdump-source
+          submodules: false
+      - name: Install header dependencies and NDK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libvolk2-dev ninja-build
+          mkdir -p build/dependency-headers
+          cp -r /usr/include/volk build/dependency-headers/
+          sdkmanager 'ndk;27.0.12077973' >/dev/null
+      - name: Fetch official Android host libraries
+        run: python3 scripts/prepare-ci-sdk.py android
+      - name: Configure arm64 plugin
+        run: |
+          cmake -S . -B build/android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.0.12077973/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
+            -DANDROID_STL=c++_static -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DEWAIB_BUILD_PLUGIN=ON -DEWAIB_USE_FFTW=OFF \
+            -DSATDUMP_INCLUDE_DIR="$PWD/build/satdump-source/src-core" \
+            -DSATDUMP_EXTRA_INCLUDE_DIRS="$PWD/build/dependency-headers" \
+            -DSATDUMP_CORE_LIBRARY="$PWD/build/ci-sdk/arm64-v8a/libsatdump_core.so" \
+            -DSATDUMP_INTERFACE_LIBRARY="$PWD/build/ci-sdk/arm64-v8a/libsatdump_interface.so"
+      - name: Build plugin
+        run: cmake --build build/android --parallel 2
+      - name: Verify and package
+        run: |
+          llvm="$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$llvm/llvm-readelf" -h build/android/libfy4_ewaib_support.so
+          "$llvm/llvm-readelf" -d build/android/libfy4_ewaib_support.so
+          "$llvm/llvm-nm" -D --defined-only build/android/libfy4_ewaib_support.so | grep -E ' T loader$'
+          mkdir -p build/package/lib/arm64-v8a build/package/pipelines
+          cp build/android/libfy4_ewaib_support.so build/package/lib/arm64-v8a/
+          "$llvm/llvm-strip" --strip-unneeded build/package/lib/arm64-v8a/libfy4_ewaib_support.so
+          cp pipelines/FY4-EWAIB.json build/package/pipelines/
+          cp ANDROID.md LICENSE build/package/
+          cd build/package
+          sha256sum lib/arm64-v8a/libfy4_ewaib_support.so > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EWAIB-Android-arm64-v8a-SatDump-1.2.2
+          path: build/package/
+          retention-days: 7
+          if-no-files-found: error
