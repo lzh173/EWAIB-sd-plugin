@@ -187,6 +187,13 @@ jobs:
 
 ## 6. Windows：匹配 MSVC 宿主
 
+先区分两种 CI 路径：
+
+1. **使用官方预编译宿主**：下载与 SatDump 版本匹配的 portable 包或 SDK，只提取头文件、DLL 和导入库；插件不需要重新编译 SatDump。
+2. **从 SatDump 源码构建宿主**：必须先按 SatDump 该版本的 Windows 依赖文档安装完整依赖（通常包括 VOLK、PNG、TIFF、curl、zstd、图像/压缩库以及构建工具），并把 include/lib 前缀传给 SatDump 和插件。不能把“拉取 SatDump 源码”误认为已经提供这些第三方依赖，也不能只安装 VOLK 就宣称宿主可构建。
+
+在 GitHub-hosted Windows runner 上，优先使用 SatDump 官方发行包或 SatDump 项目明确支持的 vcpkg/依赖安装流程。不要在通用模板中猜测一个固定 vcpkg triplet、库版本或安装目录；它们必须和 SatDump 的锁定版本、MSVC 工具集及 CMake 配置一致。若源码配置报 `volk/volk.h`、`png.h`、`tiffio.h`、`curl/curl.h` 或 `zstd.h` 缺失，应回到宿主依赖安装步骤，而不是修改插件 include 路径来掩盖问题。
+
 准备步骤必须得到匹配宿主的头文件及 `.lib`。官方 portable 中没有所需导入库时，可以根据**该 DLL 的实际导出表**生成 `.def`，再用 MSVC `lib.exe /machine:x64` 生成导入库。
 
 关键点：
@@ -268,6 +275,18 @@ dumpbin /dependents build/windows/Release/my_satdump_plugin.dll
 ## 7. Linux：构建基线就是分发约束
 
 以 Ubuntu 24.04 runner 链接官方 Ubuntu 24.04 发行库，可以作为该组合的构建证据。不能据此保证产物能在 Ubuntu 20.04、所有 Debian 或所有 Linux 上运行：glibc、libstdc++ 符号版本及第三方依赖可能更高。
+
+本节示例使用 **官方预编译 SatDump DEB**，插件 job 不重新构建 SatDump，因此 `prepare-ci-sdk.py linux` 只负责提取宿主库，系统包按插件实际头文件需求安装。如果你改为从 SatDump 1.2.2 源码构建宿主，先安装 SatDump 自身的完整依赖；该列表不能用插件的最小依赖替代：
+
+```bash
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  build-essential cmake ninja-build pkg-config \
+  libfftw3-dev libpng-dev libtiff-dev libjemalloc-dev \
+  libcurl4-openssl-dev libvolk-dev libnng-dev libzstd-dev
+```
+
+SatDump 版本或构建选项变化时，以对应源码的 `README`/`CMakeLists.txt` 为准。`libpng-dev`、`libtiff-dev`、`libcurl4-openssl-dev`、`libzstd-dev`、`libnng-dev` 和 `libjemalloc-dev` 是宿主源码配置常见的缺失项；报错时应补齐宿主依赖或使用官方预编译宿主，而不是把系统库路径硬塞进插件 target。若采用源码宿主，必须把同一构建树产生的 `satdump_core`、传递头文件和必要的 interface 库传给插件。
 
 ```yaml
   linux:
@@ -543,6 +562,7 @@ GitHub artifact 的服务端摘要与自行生成的发布 ZIP 摘要不是同�
 
 | 现象 | 优先检查 |
 | --- | --- |
+| SatDump 源码配置在 `png.h`、`tiffio.h`、`curl/curl.h`、`zstd.h` 等处失败 | 这是宿主依赖未安装，不是插件 include 问题；Linux 补齐 SatDump 版本对应的 PNG/TIFF/curl/zstd/NNG/jemalloc 等开发包，Windows 使用 SatDump 支持的 vcpkg/官方依赖流程，或改用官方预编译宿主 |
 | `core/plugin.h` 缺失 | include 路径应指向含 `core/` 的 `src-core` 或 SDK 根；检查源码 ref |
 | VOLK/ImGui/JSON 头缺失 | 宿主头文件的传递依赖是否齐全；VOLK 部分公开头需生成，单纯 configure 未必生成 |
 | Windows `LNK2019 __imp_*` | DLL 实际是否导出该 API、导入库是否匹配、DATA 标记和 DLL 宏是否正确 |
