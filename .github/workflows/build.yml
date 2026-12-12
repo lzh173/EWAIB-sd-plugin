@@ -49,9 +49,10 @@ jobs:
       - name: Install header dependencies and NDK
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libvolk2-dev ninja-build
+          sudo apt-get install -y --no-install-recommends libvolk-dev ninja-build
           mkdir -p build/dependency-headers
           cp -r /usr/include/volk build/dependency-headers/
+          yes | sdkmanager --licenses >/dev/null || true
           sdkmanager 'ndk;27.0.12077973' >/dev/null
       - name: Fetch official Android host libraries
         run: python3 scripts/prepare-ci-sdk.py android
