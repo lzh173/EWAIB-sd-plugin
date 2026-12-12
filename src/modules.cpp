@@ -23,15 +23,21 @@ std::vector<ModuleDataType> Module::getOutputTypes(){return stage==2?std::vector
 void Module::stop(){stopped=true;if(input_stream){input_stream->stopReader();input_stream->stopWriter();}if(input_fifo){input_fifo->stopReader();input_fifo->stopWriter();}if(output_fifo){output_fifo->stopReader();output_fifo->stopWriter();}}
 void Module::drawUI(bool window){
     static constexpr const char* titles[]={"FY-4 EWAIB LoRa Demodulator","FY-4 EWAIB SW Decoder","FY-4 EWAIB File Assembler"};
-    if(ImGui::Begin(titles[stage],NULL,window ? 0 : NOWINDOW_FLAGS))
-        drawModuleUI(ui.snapshot());
+    if(ImGui::Begin(titles[stage],NULL,window ? 0 : NOWINDOW_FLAGS)) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - rendered_at >= std::chrono::milliseconds(200)) {
+            rendered_snapshot = ui.snapshot();
+            rendered_at = now;
+        }
+        drawModuleUI(rendered_snapshot);
+    }
     ImGui::End();
 }
 void Module::publish_stats(){
     // SatDump 1.2.2 copies public module_stats without a mutex. Do not mutate
     // that JSON from processing threads. Consumers use status_snapshot(), the
     // same synchronized evidence snapshot used by the UI.
-    (void)ui.snapshot();
+    // State is sampled on the UI thread (at most 5 Hz) or by explicit callers.
 }
 void Module::process(){
     std::error_code ec;const auto size=input_data_type==DATA_FILE?std::filesystem::file_size(d_input_file,ec):0;
@@ -71,7 +77,7 @@ void Module::run_lora(){
     const int requested_workers=d_parameters.value("decoder_threads",static_cast<int>(std::min(4u,std::max(1u,std::thread::hardware_concurrency()/2))));
     if(requested_workers<1||requested_workers>16)throw std::invalid_argument("decoder_threads must be 1..16");
     DecodeExecutor executor(requested_workers>1?requested_workers:0);
-    ui.update([&](UiSnapshot& s){s.sample_rate=fs;s.workers=requested_workers;s.configuration="SF"+std::to_string(cfg.sf)+" / BW "+std::to_string(cfg.bandwidth_hz)+" Hz / IQ "+iq+" / LDRO "+ld;});
+    ui.update([&](UiSnapshot& s){s.sample_rate=fs;s.workers=requested_workers;s.fft_backend=lora::fft_backend_name();s.configuration="SF"+std::to_string(cfg.sf)+" / BW "+std::to_string(cfg.bandwidth_hz)+" Hz / IQ "+iq+" / LDRO "+ld;});
     auto decode=[&](std::size_t range){
         const auto scan=std::min(buffer.size(),range+static_cast<std::size_t>(std::ceil(24*symbol*fs)));
         const auto search_start=std::chrono::steady_clock::now();
@@ -107,7 +113,8 @@ void Module::run_lora(){
                 emit(this,r,out,output_fifo,output_data_type==DATA_STREAM);++accepted;
                 ui.update([&](UiSnapshot& s){s.counters.accepted=accepted;s.last_snr=p.snr_db;s.last_cfo=p.cfo_hz;s.has_snr=true;s.has_cfo=true;});
         }
-        processed+=range;ui.update([&](UiSnapshot& s){s.processed_samples=processed;});
+        const auto duration=std::chrono::duration<double>(std::chrono::steady_clock::now()-search_start).count();
+        processed+=range;ui.update([&](UiSnapshot& s){s.processed_samples=processed;s.last_decode_seconds=duration;s.last_input_seconds=range/fs;});
         ui.setStage(0,packets.empty()?UiStatus::Receiving:UiStatus::Verified,packets.empty()?"Searching preambles":"Payload CRC verified");publish_stats();
     };
     const double queue_seconds=d_parameters.value("live_buffer_seconds",4.0);
@@ -118,12 +125,19 @@ void Module::run_lora(){
     struct ReceiverGuard{std::function<void()> cleanup;~ReceiverGuard(){cleanup();}} guard{[&]{queue.close();if(receiver.joinable()){input_stream->stopReader();receiver.join();}}};
     if(streaming)receiver=std::thread([&]{
         std::uint64_t acquired=0;
+        auto published=std::chrono::steady_clock::now()-std::chrono::seconds(1);
+        auto publish_capture=[&]{
+            const auto stats=queue.snapshot();
+            ui.update([&](UiSnapshot& s){s.counters.input_samples=acquired;s.counters.input_bytes=acquired*sizeof(std::complex<float>);s.counters.dropped_samples=stats.dropped_samples+discarded_window_samples.load();s.counters.overruns=stats.overruns;s.live_queue_samples=stats.queued_samples;s.live_queue_capacity=stats.capacity_samples;s.live_backlog_seconds=stats.queued_samples/fs;});
+            published=std::chrono::steady_clock::now();
+        };
         try{while(!stopped){const int n=input_stream->read();if(n<=0)break;
-            std::vector<std::complex<float>> block;block.reserve(n);for(int i=0;i<n;++i)block.emplace_back(input_stream->readBuf[i].real,input_stream->readBuf[i].imag);
+            auto block=queue.acquire(static_cast<std::size_t>(n));
+            for(int i=0;i<n;++i)block[i]={input_stream->readBuf[i].real,input_stream->readBuf[i].imag};
             input_stream->flush();const auto offset=acquired;acquired+=block.size();
             if(!queue.push(std::move(block),offset))break;
-            const auto stats=queue.snapshot();ui.update([&](UiSnapshot& s){s.counters.input_samples=acquired;s.counters.input_bytes=acquired*sizeof(std::complex<float>);s.counters.dropped_samples=stats.dropped_samples+discarded_window_samples.load();s.counters.overruns=stats.overruns;});
-        }}catch(...){receiver_error=std::current_exception();}queue.close();
+            if(std::chrono::steady_clock::now()-published>=std::chrono::milliseconds(200))publish_capture();
+        }publish_capture();}catch(...){receiver_error=std::current_exception();}queue.close();
     });
     std::uint64_t next_sample=0;
     while(!stopped){
@@ -136,7 +150,17 @@ void Module::run_lora(){
         if(block.empty())break;
         if(!streaming)ui.update([&](UiSnapshot& s){s.counters.input_samples+=block.size();const auto format=d_parameters.value("baseband_format",std::string("cf32"));s.counters.input_bytes+=block.size()*(format=="cf32"?8:format=="cs16"?4:2);});
         buffer.insert(buffer.end(),block.begin(),block.end());
-        while(buffer.size()>=window&&!stopped){decode(advance);buffer.erase(buffer.begin(),buffer.begin()+advance);base+=advance;}
+        if(streaming)queue.recycle(std::move(block));
+        while(buffer.size()>=window&&!stopped){
+            // Decode several overlapping advances before compacting. The prior
+            // one-step erase moved up to the full multi-megabyte IQ window on
+            // every pass, which is costly on mobile CPUs.
+            const auto available = buffer.size() - window + advance;
+            const auto batch = std::min<std::size_t>(advance * 4, available);
+            decode(batch);
+            buffer.erase(buffer.begin(), buffer.begin() + batch);
+            base += batch;
+        }
     }
     if(receiver.joinable()){if(stopped)input_stream->stopReader();receiver.join();}
     if(receiver_error)std::rethrow_exception(receiver_error);

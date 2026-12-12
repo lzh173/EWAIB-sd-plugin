@@ -40,6 +40,27 @@ public:
     LiveIqQueue(const LiveIqQueue&) = delete;
     LiveIqQueue& operator=(const LiveIqQueue&) = delete;
 
+    // Recycle acquisition blocks after the consumer has copied them. Keep a
+    // small bounded pool so ordinary USB blocks stop allocating in steady state.
+    std::vector<Sample> acquire(std::size_t count) {
+        std::vector<Sample> samples;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!recycled_.empty()) {
+                samples = std::move(recycled_.back());
+                recycled_.pop_back();
+            }
+        }
+        samples.resize(count);
+        return samples;
+    }
+    void recycle(std::vector<Sample> samples) {
+        // Oversized source blocks must not make the pool retain huge allocations.
+        if (samples.capacity() > 1048576) return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (recycled_.size() < 8) recycled_.push_back(std::move(samples));
+    }
+
     // true means accepted (an empty vector is a no-op); false means closed.
     // No condition-variable wait or decoding work occurs in this method.
     bool push(std::vector<Sample> samples, std::uint64_t absolute_sample_offset) {
@@ -65,6 +86,9 @@ public:
                 const auto count = blocks_.front().samples.size();
                 dropped += count;
                 queued_samples_ -= count;
+                if (recycled_.size() < 8 && blocks_.front().samples.capacity() <= 1048576) {
+                    recycled_.push_back(std::move(blocks_.front().samples));
+                }
                 blocks_.pop_front();
             }
             queued_samples_ += incoming;
@@ -106,6 +130,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable ready_;
     std::deque<Block> blocks_;
+    std::vector<std::vector<Sample>> recycled_;
     std::size_t queued_samples_ = 0;
     std::uint64_t dropped_samples_ = 0;
     std::uint64_t overruns_ = 0;

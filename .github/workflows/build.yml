@@ -153,7 +153,7 @@ jobs:
   android:
     name: Android arm64 plugin
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Fetch matching host headers
@@ -177,6 +177,10 @@ jobs:
           sdkmanager 'ndk;27.0.12077973' >/dev/null
       - name: Fetch official Android host libraries
         run: python3 scripts/prepare-ci-sdk.py android
+      - name: Build ARM64 NEON FFTW
+        run: |
+          bash scripts/build-android-fftw.sh \
+            --ndk "$ANDROID_HOME/ndk/27.0.12077973" --jobs 2
       - name: Configure arm64 plugin
         run: |
           cmake -S . -B build/android -G Ninja \
@@ -184,7 +188,9 @@ jobs:
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
             -DANDROID_STL=c++_static -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-            -DEWAIB_BUILD_PLUGIN=ON -DEWAIB_USE_FFTW=OFF \
+            -DEWAIB_BUILD_PLUGIN=ON -DEWAIB_USE_FFTW=ON \
+            -DFFTW3F_INCLUDE_DIR="$PWD/build/android-fftw/install/include" \
+            -DFFTW3F_LIBRARY="$PWD/build/android-fftw/install/lib/libfftw3f.a" \
             -DSATDUMP_INCLUDE_DIR="$PWD/build/satdump-source/src-core" \
             -DSATDUMP_EXTRA_INCLUDE_DIRS="$PWD/build/dependency-headers" \
             -DSATDUMP_CORE_LIBRARY="$PWD/build/ci-sdk/arm64-v8a/libsatdump_core.so" \

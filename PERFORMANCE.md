@@ -61,7 +61,7 @@ Every exact snapshot comparison includes all candidate/packet fields (exact hex 
 
 The final decoder caches exact double fractional phases and the original 33-tap double/float coefficients. It performs no phase quantization and retains the original accumulation order. Cache is per thread and cutoff, bounded to 65536 phases; small/huge sample coordinates use original direct coefficient calculation.
 
-Standalone Both/Both final FFTW positive totals: 700.865, 721.841, 616.114 ms (median 700.865); corresponding decode-only totals: 660.341, 686.841, 582.558 ms. Boundary total: 893.887 ms (decode 830.363). During the later complete matrix, positive Both/Both was 1148.410 ms and boundary 1382.880 ms. These load-sensitive UCRT64 measurements do not establish actual MSVC/live-host realtime performance.
+Standalone Both/Both final FFTW positive totals: 700.865, 721.841, 616.114 ms (median 700.865); corresponding decode-only totals: 660.341, 686.841, 582.558 ms. Boundary total: 893.887 ms (decode 830.363). During the later complete matrix, positive Both/Both was 1148.410 ms and boundary 1382.880 ms. These load-sensitive UCRT64 measurements do not establish actual MSVC/live-host realtime performance. The current Windows FFTW aligned-workspace build measured a repeated positive fixture at 2.88 Msps with 2 workers; mobile performance must be measured on the target device. The benchmark accepts `fs=1500000` and reports `fft_backend`, but a fixture recorded at another sample rate is not valid evidence for 1.5 Msps.
 
 | Final set | IQ | LDRO | old baseline ms | final ms | old/final | exact snapshot |
 |---|---|---|---:|---:|---:|---|

@@ -123,6 +123,25 @@ void producer_does_not_wait_for_slow_consumer() {
     require(consumed + final_state.dropped_samples == 80008, "all accepted samples consumed or dropped");
     require(final_state.closed && final_state.queued_samples == 0, "consumer drains after close");
 }
+void recycled_acquisition_blocks() {
+    LiveIqQueue queue(16);
+    auto block = queue.acquire(8);
+    auto* allocation = block.data();
+    for (std::size_t i = 0; i < block.size(); ++i) block[i] = {float(i), -float(i)};
+    require(queue.push(std::move(block), 123), "pooled push");
+    LiveIqQueue::Block received;
+    require(queue.pop(received) && received.absolute_sample_offset == 123, "pooled absolute offset");
+    require(received.samples[7] == LiveIqQueue::Sample(7, -7), "pooled samples intact");
+    queue.recycle(std::move(received.samples));
+    auto reused = queue.acquire(8);
+    require(reused.data() == allocation, "consumer allocation recycled to receiver");
+    require(reused.size() == 8, "receiver retains source block length");
+    queue.recycle(std::move(reused));
+    auto resized = queue.acquire(4);
+    require(resized.size() == 4 && resized.data() == allocation, "pool handles changed USB block length");
+    queue.close();
+    require(!queue.push(std::move(resized), 131), "pool does not bypass close");
+}
 void empty_and_invalid_capacity() {
     bool rejected = false;
     try { LiveIqQueue invalid(0); } catch (const std::invalid_argument&) { rejected = true; }
@@ -143,6 +162,7 @@ int main() {
         wake_on_push_and_close();
         producer_does_not_wait_for_slow_consumer();
         empty_and_invalid_capacity();
+        recycled_acquisition_blocks();
         std::cout << "live IQ queue: sample bound, absolute gaps, oversize tail, close/drain/wake, nonwaiting producer passed\n";
         return 0;
     } catch (const std::exception& error) {

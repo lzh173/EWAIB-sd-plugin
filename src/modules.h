@@ -4,11 +4,14 @@
 #include "records.h"
 #include "module_ui.h"
 #include <atomic>
+#include <chrono>
 namespace ewaib {
 class Module : public ProcessingModule {
 protected:
     int stage;
     UiState ui;
+    UiSnapshot rendered_snapshot;
+    std::chrono::steady_clock::time_point rendered_at{};
     void publish_stats();
     std::atomic<bool> stopped{false};
     std::atomic<std::uint64_t> accepted{0}, rejected{0};

@@ -60,6 +60,9 @@ struct UiSnapshot {
     bool has_snr = false, has_cfo = false;
     std::uint64_t total_input_bytes = 0, processed_samples = 0;
     unsigned workers = 0, queued = 0;
+    std::uint64_t live_queue_samples = 0, live_queue_capacity = 0;
+    double live_backlog_seconds = 0, last_decode_seconds = 0, last_input_seconds = 0;
+    std::string fft_backend;
     // Actual sampled interval input throughput in MiB/s; bounded to 120 points.
     std::vector<float> throughput_history;
 };

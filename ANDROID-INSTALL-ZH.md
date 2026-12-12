@@ -30,6 +30,6 @@ SatDump 1.2.2 从 `ApplicationInfo.nativeLibraryDir` 发现原生插件。单独
 
 ## 当前验证状态
 
-Actions 已验证 arm64 SO 编译、真实宿主库链接、ELF 架构和导出入口，并生成校验文件。**尚未验证 Android 设备上的 APK 集成、插件加载、实际解码和性能。** 当前 Android 包使用内部便携 FFT 后端。nightly 是自动生成的预发布，适合测试；测试通过后再用于持续接收。
+Actions 已验证 arm64 SO 编译、真实宿主库链接、ELF 架构和导出入口，并生成校验文件。**尚未验证 Android 设备上的 APK 集成、插件加载、实际解码和性能。** 当前 nightly Android 包使用固定 FFTW 3.3.10、arm64 NEON、静态 PIC 后端；若宿主 ABI 或构建链不匹配，需回退到 `EWAIB_USE_FFTW=OFF` 的便携 FFT 版本。nightly 是自动生成的预发布，适合测试；测试通过后再用于持续接收。
 
 本插件使用 NDK 27 构建，官方 1.2.2 宿主使用较旧工具链；最终跨库 C++ ABI 需以设备实测为准。SO 的 16 KiB 段对齐不代表整个旧版宿主 APK 及其所有依赖支持 16 KiB 页设备。

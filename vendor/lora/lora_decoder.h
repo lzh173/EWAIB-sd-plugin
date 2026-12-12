@@ -6,6 +6,7 @@
 #include <vector>
 
 namespace lora {
+const char* fft_backend_name();
 enum class IqMode { Normal, Inverted, Both };
 enum class LdroMode { Auto, Enabled, Disabled, Both };
 

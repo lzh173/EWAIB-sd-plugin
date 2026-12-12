@@ -29,64 +29,147 @@ const char* displayStatus(UiStatus status) {
     default: return "Unknown";
     }
 }
+// Use font-relative breakpoints: Android's DPI and the host's UI scale can both
+// change the useful width. No module-wide minimum window size is imposed.
+bool narrowLayout() {
+    return ImGui::GetContentRegionAvail().x < ImGui::GetFontSize() * 28.0f;
+}
 void sectionTitle(const char* title) {
-    ImGui::Button(title, ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x), 20 * ui_scale));
+    ImGui::Spacing();
+    ImGui::TextUnformatted(title);
+    ImGui::Separator();
 }
-bool beginValues(const char* id) {
-    if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp)) return false;
-    ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-    return true;
+class Values {
+public:
+    explicit Values(const char* id) : stacked_(narrowLayout()) {
+        if (stacked_) {
+            ImGui::PushID(id);
+            ImGui::BeginGroup();
+            active_ = true;
+        } else {
+            active_ = ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp);
+            if (active_) {
+                ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+            }
+        }
+    }
+    ~Values() {
+        if (!active_) return;
+        if (stacked_) { ImGui::EndGroup(); ImGui::PopID(); }
+        else ImGui::EndTable();
+    }
+    explicit operator bool() const { return active_; }
+    void cell(const char* label) const {
+        if (!stacked_) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+        }
+        const float available = ImGui::GetContentRegionAvail().x;
+        const float label_width = ImGui::CalcTextSize(label).x;
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", label);
+        ImGui::PopStyleColor();
+        if (!stacked_) ImGui::TableNextColumn();
+        else if (available - label_width > ImGui::GetFontSize() * 12.0f)
+            ImGui::SameLine(); // Short values fit on one row; tight rows stack.
+    }
+    void text(const char* label, const char* value) const {
+        cell(label);
+        ImGui::TextWrapped("%s", value[0] ? value : "Unavailable");
+    }
+    void count(const char* label, std::uint64_t value) const {
+        cell(label);
+        ImGui::TextWrapped("%llu", static_cast<unsigned long long>(value));
+    }
+    void number(const char* label, const char* format, double value) const {
+        char text[96];
+        std::snprintf(text, sizeof(text), format, value);
+        this->text(label, text);
+    }
+private:
+    bool stacked_, active_;
+};
+// Increase the entire disclosure hit area, including file names, without
+// changing SatDump's global style. Details are submitted only while expanded.
+bool wrappedDisclosure(const char* id, const char* label);
+bool disclosure(const char* label) {
+    return wrappedDisclosure(label, label);
 }
-void valueCell(const char* label) {
-    ImGui::TableNextRow();
-    ImGui::TableNextColumn(); ImGui::TextWrapped("%s", label);
-    ImGui::TableNextColumn();
-}
-void textRow(const char* label, const char* value) {
-    valueCell(label); ImGui::TextWrapped("%s", value);
-}
-void countRow(const char* label, std::uint64_t value) {
-    valueCell(label); ImGui::TextWrapped("%llu", static_cast<unsigned long long>(value));
-}
-void numberRow(const char* label, const char* format, double value) {
-    char text[96];
-    std::snprintf(text, sizeof(text), format, value);
-    textRow(label, text);
+void coloredText(UiStatus status, const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, statusColor(status));
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopStyleColor();
 }
 void progress(std::uint64_t done, std::uint64_t total) {
     if (!total) return;
     const double ratio = std::min(1.0, static_cast<double>(done) / static_cast<double>(total));
     char label[64];
     std::snprintf(label, sizeof(label), "%.1f%%", ratio * 100.0);
-    ImGui::ProgressBar(static_cast<float>(ratio), ImVec2(-1, 20 * ui_scale), label);
+    ImGui::ProgressBar(static_cast<float>(ratio), ImVec2(-1, ImGui::GetFrameHeight()), label);
 }
 void productValues(const ProductSummary& p, bool detailed) {
-    if (beginValues("File values")) {
-        textRow("File", p.name.c_str());
-        valueCell("Status");
-        ImGui::TextColored(statusColor(p.status), "%s", displayStatus(p.status));
-        valueCell("CRC");
-        ImGui::TextColored(statusColor(p.crc_valid ? UiStatus::Verified :
-            p.status == UiStatus::Failed ? UiStatus::Failed : UiStatus::Unknown),
-            "%s", p.crc_valid ? "Verified" : p.status == UiStatus::Failed ? "Error" : "Pending");
-        char segments[64];
-        if (p.expected_segments) std::snprintf(segments, sizeof(segments), "%u / %u", p.segments, p.expected_segments);
-        else std::snprintf(segments, sizeof(segments), "%u", p.segments);
-        textRow("Segments", segments);
-        countRow("Bytes", p.bytes);
-        if (detailed) {
-            countRow("ID", p.id);
-            textRow("Product", p.product.c_str());
-            textRow("Source", p.source.c_str());
-            textRow("Time", p.timestamp.c_str());
-            countRow("Receptions", p.receptions);
-            textRow("Integrity", p.integrity ? "Complete" : "Pending");
-            if (!p.detail.empty()) textRow("Detail", p.detail.c_str());
+    {
+        Values values("File values");
+        if (values) {
+            // A full-width wrapped name remains readable even without spaces.
+            // Detailed entries already show their name in the disclosure row.
+            if (!detailed) values.text("File", p.name.c_str());
+            values.cell("Status");
+            coloredText(p.status, displayStatus(p.status));
+            values.cell("File CRC");
+            coloredText(p.crc_valid ? UiStatus::Verified :
+                p.status == UiStatus::Failed ? UiStatus::Failed : UiStatus::Unknown,
+                p.crc_valid ? "Verified" : p.status == UiStatus::Failed ? "Error" : "Pending");
+            char segments[64];
+            if (p.expected_segments) std::snprintf(segments, sizeof(segments), "%u / %u", p.segments, p.expected_segments);
+            else std::snprintf(segments, sizeof(segments), "%u", p.segments);
+            values.text("Segments", segments);
+            values.count("Bytes", p.bytes);
+            if (detailed) {
+                values.count("ID", p.id);
+                values.text("Product", p.product.c_str());
+                values.text("Source", p.source.c_str());
+                values.text("Time", p.timestamp.c_str());
+                values.count("Receptions", p.receptions);
+                values.text("Integrity", p.integrity ? "Complete" : "Pending");
+                if (!p.detail.empty()) values.text("Detail", p.detail.c_str());
+            }
         }
-        ImGui::EndTable();
     }
     progress(p.segments, p.expected_segments);
+}
+// CollapsingHeader/TreeNode labels are single-line. Keep a wrapped, full-width
+// file name and a persistent toggle keyed by product identity instead of index.
+bool wrappedDisclosure(const char* id_label, const char* name) {
+    auto* storage = ImGui::GetStateStorage();
+    const auto id = ImGui::GetID(id_label);
+    bool open = storage->GetBool(id, false);
+    ImGui::PushID(id_label);
+    const float indent = ImGui::GetFontSize() * 1.5f;
+    const float height = std::max(ImGui::GetFrameHeight(),
+        ImGui::CalcTextSize(name, nullptr, false,
+            std::max(1.0f, ImGui::GetContentRegionAvail().x - indent)).y +
+            ImGui::GetFontSize() * 0.9f);
+    const auto start = ImGui::GetCursorPos();
+    if (ImGui::Selectable("##wrapped-disclosure", open, 0, ImVec2(0, height))) {
+        open = !open;
+        storage->SetBool(id, open);
+    }
+    const auto end = ImGui::GetCursorPos();
+    if (ImGui::IsItemVisible()) {
+        ImGui::SetCursorPos(ImVec2(start.x + ImGui::GetFontSize() * 0.35f,
+            start.y + ImGui::GetFontSize() * 0.45f));
+        ImGui::TextUnformatted(open ? "-" : "+");
+        ImGui::SameLine(start.x + indent);
+        ImGui::TextWrapped("%s", name);
+        ImGui::SetCursorPos(end);
+    }
+    ImGui::PopID();
+    return open;
+}
+bool productDisclosure(const ProductSummary& p) {
+    return wrappedDisclosure("expanded", p.name.empty() ? "Unnamed file" : p.name.c_str());
 }
 #endif
 }
@@ -184,109 +267,128 @@ void drawModuleUI(const UiSnapshot& s) {
     ImGui::PushID(s.stage);
     ImGui::BeginGroup();
     const auto& c = s.counters;
-    const UiStatus status = s.status == UiStatus::Unknown && s.detail.rfind("Input complete", 0) == 0
-        ? UiStatus::Verified : s.status;
-    sectionTitle("Status");
-    if (beginValues("Status values")) {
-        valueCell("State");
-        ImGui::TextColored(statusColor(status), "%s", displayStatus(status));
-        textRow("Input", s.streaming ? "Live" : "File");
-        numberRow("Elapsed", "%.1f s", s.elapsed_seconds);
-        if (s.stage == 0 && !s.configuration.empty()) textRow("Configuration", s.configuration.c_str());
-        ImGui::EndTable();
-    }
-    ImGui::Spacing();
-    sectionTitle("Statistics");
+    const bool input_complete = s.status == UiStatus::Unknown && s.detail.rfind("Input complete", 0) == 0;
+    // End of input is not CRC evidence. Keep this state neutral and display
+    // independent packet/file validation below.
+    coloredText(s.status, input_complete ? "Input complete" : displayStatus(s.status));
+    char context[96];
+    std::snprintf(context, sizeof(context), "%s input  /  %.1f s", s.streaming ? "Live" : "File", s.elapsed_seconds);
+    ImGui::TextWrapped("%s", context);
+    if (!s.streaming && s.total_input_bytes) progress(c.input_bytes, s.total_input_bytes);
+    if (s.status == UiStatus::Failed || s.status == UiStatus::Stopped)
+        coloredText(s.status, s.detail.c_str());
+
     if (s.stage == 0) {
-        if (beginValues("LoRa values")) {
-            countRow("Output packets", c.accepted);
-            countRow("CRC valid", c.crc_valid_packets);
-            if (s.has_snr && std::isfinite(s.last_snr)) numberRow("SNR", "%.2f dB", s.last_snr);
-            else textRow("SNR", "Unavailable");
-            if (s.has_cfo && std::isfinite(s.last_cfo)) numberRow("CFO", "%.1f Hz", s.last_cfo);
-            else textRow("CFO", "Unavailable");
-            if (s.elapsed_seconds > 0) numberRow("Processing speed", "%.3f Msps", s.processed_samples / s.elapsed_seconds / 1e6);
-            else textRow("Processing speed", "Unavailable");
-            if (s.sample_rate > 0) numberRow("Real-time factor", "%.2fx", s.realtime_factor);
-            valueCell("Dropped samples");
-            ImGui::TextColored(statusColor(c.dropped_samples ? UiStatus::Receiving : UiStatus::Unknown),
-                               "%llu", static_cast<unsigned long long>(c.dropped_samples));
-            ImGui::EndTable();
+        sectionTitle("LoRa reception");
+        {
+            Values values("LoRa values");
+            if (values) {
+                if (s.sample_rate > 0 && s.elapsed_seconds > 0)
+                    values.number("Real-time factor", "%.2fx", s.realtime_factor);
+                else values.text("Real-time factor", "Unavailable");
+                if (s.streaming) {
+                    if (s.live_queue_capacity) values.number("Input backlog", "%.2f s", s.live_backlog_seconds);
+                    else values.text("Input backlog", "Unavailable");
+                }
+                values.cell("Dropped samples");
+                char dropped[32];
+                std::snprintf(dropped, sizeof(dropped), "%llu", static_cast<unsigned long long>(c.dropped_samples));
+                coloredText(c.dropped_samples ? UiStatus::Receiving : UiStatus::Unknown, dropped);
+                values.count("Output packets", c.accepted);
+                values.count("CRC valid", c.crc_valid_packets);
+                if (s.has_snr && std::isfinite(s.last_snr)) values.number("SNR", "%.2f dB", s.last_snr);
+                else values.text("SNR", "Unavailable");
+                if (s.has_cfo && std::isfinite(s.last_cfo)) values.number("CFO", "%.1f Hz", s.last_cfo);
+                else values.text("CFO", "Unavailable");
+            }
         }
-        if (ImGui::CollapsingHeader("Packet / performance details")) {
-            if (beginValues("LoRa details")) {
-                countRow("Candidates", c.candidates);
-                countRow("Duplicates", c.duplicates);
-                countRow("Overruns", c.overruns);
-                countRow("Workers", s.workers);
-                countRow("Queued", s.queued);
-                numberRow("Search time", "%.2f s", s.search_seconds);
-                numberRow("Decode time", "%.2f s", s.decode_seconds);
-                numberRow("Processed", "%.3f Msamples", s.processed_samples / 1e6);
-                numberRow("Input rate", "%.2f MiB/s", s.input_bytes_per_second / mib);
-                if (!s.detail.empty()) textRow("Detail", s.detail.c_str());
-                ImGui::EndTable();
+        if (disclosure("Performance details")) {
+            Values values("LoRa details");
+            if (values) {
+                values.text("Configuration", s.configuration.c_str());
+                values.text("FFT backend", s.fft_backend.c_str());
+                if (s.elapsed_seconds > 0) values.number("Processing speed", "%.3f Msps", s.processed_samples / s.elapsed_seconds / 1e6);
+                else values.text("Processing speed", "Unavailable");
+                values.count("Candidates", c.candidates);
+                values.count("Duplicates", c.duplicates);
+                values.count("Overruns", c.overruns);
+                values.count("Workers", s.workers);
+                values.count("Queued candidates", s.queued);
+                if (s.streaming && s.live_queue_capacity) {
+                    char queue[96];
+                    std::snprintf(queue, sizeof(queue), "%llu / %llu samples",
+                        static_cast<unsigned long long>(s.live_queue_samples),
+                        static_cast<unsigned long long>(s.live_queue_capacity));
+                    values.text("Input queue", queue);
+                }
+                if (s.last_input_seconds > 0) {
+                    values.number("Last decode", "%.3f s", s.last_decode_seconds);
+                    values.number("Input time budget", "%.3f s", s.last_input_seconds);
+                }
+                values.number("Search time", "%.2f s", s.search_seconds);
+                values.number("Decode time", "%.2f s", s.decode_seconds);
+                values.number("Processed", "%.3f Msamples", s.processed_samples / 1e6);
+                values.number("Input rate", "%.2f MiB/s", s.input_bytes_per_second / mib);
+                if (!s.detail.empty()) values.text("Detail", s.detail.c_str());
             }
         }
     } else if (s.stage == 1) {
-        if (beginValues("SW values")) {
-            countRow("Input records", c.input_records);
-            countRow("Valid", c.accepted);
-            countRow("Rejected", c.rejected);
-            countRow("Type 1 metadata", c.sw_types[1]);
-            countRow("Type 2 data", c.sw_types[2]);
-            countRow("Type 3 end", c.sw_types[3]);
-            ImGui::EndTable();
+        sectionTitle("SW validation");
+        {
+            Values values("SW values");
+            if (values) {
+                values.count("Input records", c.input_records);
+                values.count("Valid", c.accepted);
+                values.count("Rejected", c.rejected);
+            }
         }
-        if (ImGui::CollapsingHeader("SW details")) {
-            if (beginValues("SW detail values")) {
+        if (disclosure("SW packet details")) {
+            Values values("SW detail values");
+            if (values) {
+                values.count("Type 1 metadata", c.sw_types[1]);
+                values.count("Type 2 data", c.sw_types[2]);
+                values.count("Type 3 end", c.sw_types[3]);
                 for (std::size_t i = 0; i < c.sw_types.size(); ++i) {
                     if (!c.sw_types[i] || (i >= 1 && i <= 3)) continue;
                     char label[32];
                     std::snprintf(label, sizeof(label), "Type 0x%02X", static_cast<unsigned>(i));
-                    countRow(label, c.sw_types[i]);
+                    values.count(label, c.sw_types[i]);
                 }
-                if (!s.detail.empty()) textRow("Detail", s.detail.c_str());
-                ImGui::EndTable();
+                if (!s.detail.empty()) values.text("Detail", s.detail.c_str());
             }
         }
     } else if (s.stage == 2) {
-        if (beginValues("Assembly values")) {
-            countRow("Records", c.accepted);
-            countRow("CRC verified files", c.crc_completed_files);
-            ImGui::EndTable();
+        sectionTitle("File assembly");
+        {
+            Values values("Assembly values");
+            if (values) {
+                values.count("Records", c.accepted);
+                values.count("Rejected", c.rejected);
+                values.count("CRC verified files", c.crc_completed_files);
+            }
         }
-        ImGui::Spacing();
-        sectionTitle("Files");
-        if (s.products.empty()) ImGui::TextDisabled("Waiting for metadata");
+        if (s.products.empty()) ImGui::TextWrapped("Waiting for metadata");
         else {
             ImGui::PushID("Current file");
             productValues(s.products.back(), false);
             ImGui::PopID();
         }
-        if (ImGui::CollapsingHeader("File details (latest 32)")) {
+        if (disclosure("Recent files (up to 32)")) {
             const auto first = s.products.size() > max_products ? s.products.size() - max_products : 0;
-            for (std::size_t i = first; i < s.products.size(); ++i) {
-                ImGui::PushID(static_cast<int>(i));
-                if (ImGui::TreeNode("File", "%s", s.products[i].name.c_str())) {
-                    productValues(s.products[i], true);
-                    ImGui::TreePop();
-                }
+            for (std::size_t i = s.products.size(); i > first; --i) {
+                const auto& product = s.products[i - 1];
+                ImGui::PushID(static_cast<int>(product.id));
+                ImGui::PushID(product.name.c_str());
+                if (productDisclosure(product)) productValues(product, true);
+                ImGui::PopID();
                 ImGui::PopID();
             }
             if (!s.detail.empty()) ImGui::TextWrapped("%s", s.detail.c_str());
         }
     }
-    if (!s.diagnostics.empty() && ImGui::CollapsingHeader("Diagnostics (latest 16)")) {
-        for (const auto& d : s.diagnostics) {
-            ImGui::PushStyleColor(ImGuiCol_Text, statusColor(d.status));
-            ImGui::TextWrapped("%s", d.text.c_str());
-            ImGui::PopStyleColor();
-        }
-    }
-    if (!s.streaming && s.total_input_bytes) {
-        ImGui::Spacing();
-        progress(c.input_bytes, s.total_input_bytes);
+    if (!s.diagnostics.empty() && disclosure("Diagnostics (up to 16)")) {
+        for (auto i = s.diagnostics.rbegin(); i != s.diagnostics.rend(); ++i)
+            coloredText(i->status, i->text.c_str());
     }
     ImGui::EndGroup();
     ImGui::PopID();

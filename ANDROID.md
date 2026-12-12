@@ -12,7 +12,7 @@
 | 最低 API | 26 |
 | 构建类型 | Release |
 | C++ 运行库 | 完整插件使用 c++_static；Core/Sources 默认 c++_shared |
-| FFT | 便携内部 FFT，未启用 FFTW |
+| FFT | nightly 使用 FFTW 3.3.10 单精度 ARM64 NEON 静态 PIC；可回退便携内部 FFT |
 | 插件产物 | libfy4_ewaib_support.so |
 | 导出入口 | 全局 loader |
 | ELF LOAD 对齐 | 0x4000，即 16 KiB |

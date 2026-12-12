@@ -42,18 +42,18 @@ void fft(std::vector<cf>& a) {
     struct Plan {
         int size;
         fftwf_plan handle;
-        explicit Plan(int n) : size(n), handle(nullptr) {
-            auto* buffer=static_cast<fftwf_complex*>(fftwf_malloc(sizeof(fftwf_complex)*n));
-            if(buffer) {
-                handle=fftwf_plan_dft_1d(n,buffer,buffer,FFTW_FORWARD,FFTW_ESTIMATE|FFTW_UNALIGNED);
-                fftwf_free(buffer);
-            }
+        fftwf_complex* buffer;
+        explicit Plan(int n) : size(n), handle(nullptr),
+            buffer(static_cast<fftwf_complex*>(fftwf_malloc(sizeof(fftwf_complex)*n))) {
+            if(buffer)
+                handle=fftwf_plan_dft_1d(n,buffer,buffer,FFTW_FORWARD,FFTW_ESTIMATE);
         }
         ~Plan() {
             if (handle) {
                 std::lock_guard<std::mutex> guard(fftw_planner_mutex());
                 fftwf_destroy_plan(handle);
             }
+            fftwf_free(buffer);
         }
     };
     thread_local std::vector<std::unique_ptr<Plan>> plans;
@@ -72,8 +72,16 @@ void fft(std::vector<cf>& a) {
         plan=std::prev(plans.end());
     }
     if((*plan)->handle) {
-        fftwf_execute_dft((*plan)->handle,reinterpret_cast<fftwf_complex*>(a.data()),
-                          reinterpret_cast<fftwf_complex*>(a.data()));
+        // std::vector only guarantees natural alignment; FFTW_UNALIGNED
+        // disables SIMD. Execute on a persistent fftwf_malloc workspace instead.
+        auto* aligned = (*plan)->buffer;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            aligned[i][0] = a[i].real();
+            aligned[i][1] = a[i].imag();
+        }
+        fftwf_execute_dft((*plan)->handle, aligned, aligned);
+        for (std::size_t i = 0; i < a.size(); ++i)
+            a[i] = {aligned[i][0], aligned[i][1]};
         return;
     }
 #endif
@@ -233,6 +241,7 @@ void resample_append(const std::vector<cf>& x, double fs, double bw,
     struct Kernel {
         std::array<double, 33> weights;
         std::array<float, 33> coefficients;
+        double full_weight = 0;
     };
     struct KernelCache {
         double cutoff = -1;
@@ -267,6 +276,7 @@ void resample_append(const std::vector<cf>& x, double fs, double bw,
                 const double h = cutoff * sinc * window;
                 local.weights[tap + 16] = h;
                 local.coefficients[tap + 16] = static_cast<float>(h);
+                local.full_weight += h;
             }
             kernel = &local;
             if (cacheable && kernels.phases.size() < 65536)
@@ -274,13 +284,24 @@ void resample_append(const std::vector<cf>& x, double fs, double bw,
         }
         cf acc(0, 0);
         double weight = 0;
-        for (int tap = -16; tap <= 16; ++tap) {
-            const std::int64_t index = center + tap;
-            if (index < 0 || static_cast<std::uint64_t>(index) >= x.size()) continue;
-            cf v = x[static_cast<std::size_t>(index)];
-            if (inverted) v = std::conj(v);
-            acc += v * kernel->coefficients[tap + 16];
-            weight += kernel->weights[tap + 16];
+        if (center >= 16 && static_cast<std::uint64_t>(center) + 16 < x.size()) {
+            // Almost every output is interior: remove 33 bounds tests and
+            // repeated double weight additions. Preserve tap order and float
+            // operations; conjugation commutes with these real coefficients.
+            const auto* input = x.data() + center - 16;
+            for (int tap = 0; tap < 33; ++tap)
+                acc += input[tap] * kernel->coefficients[tap];
+            if (inverted) acc = std::conj(acc);
+            weight = kernel->full_weight;
+        } else {
+            for (int tap = -16; tap <= 16; ++tap) {
+                const std::int64_t index = center + tap;
+                if (index < 0 || static_cast<std::uint64_t>(index) >= x.size()) continue;
+                cf v = x[static_cast<std::size_t>(index)];
+                if (inverted) v = std::conj(v);
+                acc += v * kernel->coefficients[tap + 16];
+                weight += kernel->weights[tap + 16];
+            }
         }
         if (std::abs(weight) > 1e-8) acc /= static_cast<float>(weight);
         if (cfo != 0) {
@@ -417,6 +438,18 @@ bool ldro_allowed(LdroMode mode, bool ldro, int sf, double bw) {
     return ldro == (static_cast<double>(1 << sf) / bw >= .016);
 }
 } // namespace
+
+const char* fft_backend_name() {
+#ifdef LORA_HAS_FFTW
+#if defined(__aarch64__) || defined(_M_ARM64)
+    return "FFTW3f / ARM64 SIMD";
+#else
+    return "FFTW3f";
+#endif
+#else
+    return "Portable FFT";
+#endif
+}
 
 std::vector<Candidate> detect_candidates(const std::vector<cf>& iq, double fs,
                                          const Config& cfg, std::size_t scan_samples) {
