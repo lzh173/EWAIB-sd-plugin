@@ -101,6 +101,55 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  linux:
+    name: Linux x86_64 plugin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch matching SatDump headers
+        uses: actions/checkout@v4
+        with:
+          repository: SatDump/SatDump
+          ref: '1.2.2'
+          path: build/satdump-source
+          submodules: false
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libvolk-dev ninja-build libfftw3-dev
+      - name: Fetch official SatDump Linux runtime
+        run: python3 scripts/prepare-ci-sdk.py linux
+      - name: Configure plugin
+        run: |
+          cmake -S . -B build/linux-plugin -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DEWAIB_BUILD_PLUGIN=ON -DEWAIB_USE_FFTW=ON \
+            -DSATDUMP_INCLUDE_DIR="$PWD/build/satdump-source/src-core" \
+            -DSATDUMP_EXTRA_INCLUDE_DIRS=/usr/include \
+            -DSATDUMP_CORE_LIBRARY="$PWD/build/ci-sdk/lib/satdump_core.so" \
+            -DSATDUMP_INTERFACE_LIBRARY="$PWD/build/ci-sdk/lib/satdump_interface.so"
+      - name: Build plugin
+        run: cmake --build build/linux-plugin --parallel 2
+      - name: Verify and package
+        run: |
+          so=build/linux-plugin/libfy4_ewaib_support.so
+          test -f "$so"
+          file "$so" | grep -E 'ELF 64-bit|x86-64'
+          readelf -d "$so" | grep -E 'libsatdump_core|libsatdump_interface|libfftw3f|libc\.so'
+          nm -D --defined-only "$so" | grep -E ' loader$'
+          mkdir -p build/linux-package/plugins build/linux-package/pipelines
+          cp "$so" build/linux-package/plugins/
+          cp pipelines/FY4-EWAIB.json build/linux-package/pipelines/
+          cp README.md LINUX-INSTALL-ZH.md LICENSE build/linux-package/
+          (cd build/linux-package && sha256sum plugins/libfy4_ewaib_support.so > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EWAIB-Linux-x86_64-SatDump-1.2.2
+          path: build/linux-package/
+          retention-days: 7
+          if-no-files-found: error
+
   android:
     name: Android arm64 plugin
     runs-on: ubuntu-24.04
@@ -164,7 +213,7 @@ jobs:
 
   release:
     name: Update nightly prerelease
-    needs: [core, windows, android]
+    needs: [core, windows, linux, android]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_nightly))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -193,6 +242,7 @@ jobs:
           自动构建预发布，提交：${GITHUB_SHA}
 
           - Windows x64 DLL：解压后按 WINDOWS-INSTALL-ZH.md 安装到 SatDump 1.2.2。
+          - Linux x86_64 SO：按 LINUX-INSTALL-ZH.md 安装到匹配的 Ubuntu 24.04 / SatDump 1.2.2。
           - Android arm64 SO：内含 ANDROID-INSTALL-ZH.md 中文说明；需要集成进匹配 APK，ZIP 不能直接安装。
           - CI 已执行核心测试、插件构建及入口检查；Android 设备运行尚未验证。
           - 每次 main 代码推送并构建成功后更新，不设定时构建。

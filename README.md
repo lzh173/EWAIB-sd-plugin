@@ -16,9 +16,9 @@ Android NDK cross-compilation is supported through `scripts/build-android.ps1`; 
 
 ## GitHub Actions
 
-The private repository tests the portable core on Ubuntu and Windows and builds Windows x64 DLL / Android arm64 SO plugins against the official SatDump 1.2.2 runtimes and matching source headers. Download both packages from [nightly prerelease](https://github.com/lzh173/EWAIB-sd-plugin/releases/tag/nightly) or a successful run's Artifacts section (artifacts expire after 7 days). Each contains the plugin, pipeline JSON, Chinese installation instructions, license and SHA256SUMS. Android device/RF validation remains separate. Windows uses FFTW; Android currently uses the portable FFT backend.
+The private repository tests the portable core on Ubuntu and Windows and builds Windows x64 DLL / Linux x86_64 SO (Ubuntu 24.04) / Android arm64 SO plugins against the official SatDump 1.2.2 runtimes and matching source headers. Download the packages from [nightly prerelease](https://github.com/lzh173/EWAIB-sd-plugin/releases/tag/nightly) or a successful run's Artifacts section (artifacts expire after 7 days). Each contains the plugin, pipeline JSON, Chinese installation instructions, license and SHA256SUMS. Android device/RF validation remains separate. Windows and Linux use FFTW; Android currently uses the portable FFT backend.
 
-Code pushes to main and pull requests trigger CI; documentation-only changes are ignored. Successful main pushes update the rolling nightly prerelease and its tag; PRs never publish. Manual runs can opt into publishing. There is no scheduled build. New pushes cancel older runs on the same ref. Installation: [Windows 中文说明](WINDOWS-INSTALL-ZH.md), [Android 中文说明](ANDROID-INSTALL-ZH.md).
+Code pushes to main and pull requests trigger CI; documentation-only changes are ignored. Successful main pushes update the rolling nightly prerelease and its tag; PRs never publish. Manual runs can opt into publishing. There is no scheduled build. New pushes cancel older runs on the same ref. Installation: [Windows 中文说明](WINDOWS-INSTALL-ZH.md), [Linux 中文说明](LINUX-INSTALL-ZH.md), [Android 中文说明](ANDROID-INSTALL-ZH.md).
 
 ## Build
 
