@@ -121,9 +121,10 @@ bash "$src/configure" --build="$(bash "$src/config.guess")" \
 # Verify the actual generated configuration, not just accepted CLI arguments.
 grep -q '^#define FFTW_SINGLE 1$' config.h
 grep -q '^#define HAVE_NEON 1$' config.h
-# Build only the requested library target; this avoids cross-built test/tools
-# executables while retaining every library dependency and both NEON codelet sets.
-make -j"$jobs" libfftw3f.la
+# Build the configured tree so autotools generates and builds every library
+# dependency (including kernel/libkernel.la) on a clean runner. We deliberately
+# do not run `make install`, which would install cross-built test/tools.
+make -j"$jobs"
 # Install only the two artifacts consumed by this project. Avoid `make install`,
 # whose recursive autotools target also tries to install cross-built test/tools.
 lib="$prefix/lib/libfftw3f.a"
