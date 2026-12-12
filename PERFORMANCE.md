@@ -1,6 +1,25 @@
 # Decoder benchmark results
 
-UCRT64 GCC -O3 -DNDEBUG; fs=2880000, SF9, BW812500. Timings exclude loading/serialization. positive fallback uses 3 repeats per combination; other sets use 1. Shared machine load varied, so these are observed timings rather than isolated performance guarantees. No realtime claim is implied.
+## Current desktop evidence and mobile limits
+
+The current Android build configuration uses FFTW 3.3.10 single-precision ARM64 NEON static PIC, built by [scripts/build-android-fftw.sh](scripts/build-android-fftw.sh). The decoder reuses aligned FFTW workspaces, live acquisition has a bounded recycled-block pool, and the UI adapts statistics to narrow windows. These implementation facts do not establish Android device performance. There is no Android device loading, decoding, throughput, thermal or long-run memory evidence.
+
+An earlier desktop FFTW observation used a 2,880,000-sample fixture (one second at 2.88 Msps), SF9, BW812500, Both IQ / Both LDRO and 2 workers. Its total times were **527.8198 / 384.8521 ms**. Those are two runs of the same current implementation, not old/new baseline measurements or device performance; no speedup can be inferred from their ratio.
+
+A separate baseline/current desktop comparison used GCC 16.1 on an Intel Core i5-12450H, the same FFTW backend, `fs=2880000`, SF9, BW812500, Both IQ / Both LDRO, 2 workers and three runs per fixture/version. Timings cover candidate detection plus decoding, excluding input loading and snapshot serialization:
+
+| Fixture | Baseline median total ms | Current median total ms | Median time reduction |
+| --- | ---: | ---: | ---: |
+| positive | 352.5190 | 311.2275 | 11.7% |
+| boundary | 496.8202 | 457.8633 | 7.8% |
+
+The comparison records four packets per fixture, identical payload bytes and packet offsets, but not bit-identical complete snapshots: SIMD FFT execution changed candidate sharpness and packet SNR slightly. No other snapshot lines changed. The raw local comparison is `build/perf/mobile-final-20261212/comparison.txt`; these short desktop observations do not establish mobile speedups or sustained live reception.
+
+The benchmark's `fs` option describes the input recording; it does not resample IQ. Passing `fs=1500000` for a 2.88 Msps fixture changes the interpreted signal and duration, so it is invalid evidence of either decoding correctness or throughput at 1.5 Msps. That rate needs an independently generated/recorded or properly resampled fixture with verified signal parameters and expected packets. Device measurements must additionally record the actual device, backend, worker count, drops/overruns and sustained thermal behavior. Build instructions are in [ANDROID.md](ANDROID.md).
+
+## Historical desktop optimization measurements
+
+The following tables describe earlier optimization stages, not a baseline for the current mobile implementation. UCRT64 GCC -O3 -DNDEBUG; fs=2880000, SF9, BW812500. Timings exclude loading/serialization. positive fallback uses 3 repeats per combination; other sets use 1. Shared machine load varied, so these are observed timings rather than isolated performance guarantees. No realtime claim is implied.
 
 IQ: 0=Normal, 1=Inverted, 2=Both. LDRO: 0=Auto, 1=Enabled, 2=Disabled, 3=Both. The table below records the initial memo/FFT/append-only stage; the final exact-kernel stage follows.
 
@@ -61,7 +80,7 @@ Every exact snapshot comparison includes all candidate/packet fields (exact hex 
 
 The final decoder caches exact double fractional phases and the original 33-tap double/float coefficients. It performs no phase quantization and retains the original accumulation order. Cache is per thread and cutoff, bounded to 65536 phases; small/huge sample coordinates use original direct coefficient calculation.
 
-Standalone Both/Both final FFTW positive totals: 700.865, 721.841, 616.114 ms (median 700.865); corresponding decode-only totals: 660.341, 686.841, 582.558 ms. Boundary total: 893.887 ms (decode 830.363). During the later complete matrix, positive Both/Both was 1148.410 ms and boundary 1382.880 ms. These load-sensitive UCRT64 measurements do not establish actual MSVC/live-host realtime performance. The current Windows FFTW aligned-workspace build measured a repeated positive fixture at 2.88 Msps with 2 workers; mobile performance must be measured on the target device. The benchmark accepts `fs=1500000` and reports `fft_backend`, but a fixture recorded at another sample rate is not valid evidence for 1.5 Msps.
+Standalone Both/Both final FFTW positive totals: 700.865, 721.841, 616.114 ms (median 700.865); corresponding decode-only totals: 660.341, 686.841, 582.558 ms. Boundary total: 893.887 ms (decode 830.363). During the later complete matrix, positive Both/Both was 1148.410 ms and boundary 1382.880 ms. These historical, load-sensitive UCRT64 measurements do not establish actual MSVC/live-host realtime performance. Current desktop observations and Android evidence limits are stated separately above.
 
 | Final set | IQ | LDRO | old baseline ms | final ms | old/final | exact snapshot |
 |---|---|---|---:|---:|---:|---|

@@ -74,7 +74,38 @@ int main() { try {
             auto b=a; scalar_fft(a); lora::fft(b); compare_exact(a,b,"FFT size="+std::to_string(size));
         }
         std::cout<<"PASS portable FFT 128..131072 (3 deterministic random inputs each)\n";
-    } else std::cout<<"SKIP exact portable FFT oracle for backend="<<lora::fft_backend_name()<<'\n';
+    } else {
+        // Direct double-precision DFT avoids treating the portable float
+        // recurrence as a bitwise oracle for FFTW's different operation order.
+        constexpr double pi=3.14159265358979323846;
+        for(int size:{128,256,512}) for(int pass=0;pass<3;++pass) {
+            std::vector<Complex> input(size); for(auto& v:input) v={random(),random()};
+            auto actual=input; lora::fft(actual);
+            double squared_error=0, squared_reference=0;
+            for(int k=0;k<size;++k) {
+                std::complex<double> expected{};
+                for(int j=0;j<size;++j)
+                    expected+=std::complex<double>(input[j])*std::polar(1.,-2*pi*k*j/size);
+                squared_error+=std::norm(std::complex<double>(actual[k])-expected);
+                squared_reference+=std::norm(expected);
+            }
+            if(std::sqrt(squared_error/squared_reference)>2e-6)
+                throw std::runtime_error("FFTW/direct DFT relative RMS error");
+        }
+        for(int size=128;size<=131072;size*=2) {
+            std::vector<Complex> tone(size);
+            for(int j=0;j<size;++j)
+                tone[j]=Complex(std::polar(1.,2*pi*7*j/size));
+            lora::fft(tone);
+            for(int k=0;k<size;++k) {
+                const Complex expected=k==7?Complex(float(size),0):Complex{};
+                if(std::abs(tone[k]-expected)>size*2e-6)
+                    throw std::runtime_error("FFTW analytic tone mismatch size="+std::to_string(size));
+            }
+        }
+        std::cout<<"PASS "<<lora::fft_backend_name()
+                 <<" direct double DFT / analytic tones 128..131072\n";
+    }
     unsigned cases=0;
     for(int input_kind=0;input_kind<3;++input_kind) {
         std::vector<Complex> iq(12000);

@@ -1,6 +1,6 @@
 # EWAIB SatDump 插件：Android 编译与分发指南
 
-本文记录在 Windows 上实际完成的 Android arm64 插件构建流程，涵盖宿主库准备、NDK 编译、ELF 检查、分发目录和 APK 集成。
+本文记录 Android arm64 插件的构建与检查流程，涵盖宿主库准备、NDK 编译、ELF 检查、分发目录和 APK 集成。早期 Windows 交叉编译记录使用便携 FFT；当前 nightly 构建配置使用 FFTW 3.3.10 单精度 ARM64 NEON 静态 PIC 库。构建和 ELF 检查不等于设备验收。
 
 ## 1. 已验证范围
 
@@ -12,12 +12,12 @@
 | 最低 API | 26 |
 | 构建类型 | Release |
 | C++ 运行库 | 完整插件使用 c++_static；Core/Sources 默认 c++_shared |
-| FFT | nightly 使用 FFTW 3.3.10 单精度 ARM64 NEON 静态 PIC；可回退便携内部 FFT |
+| FFT | 当前 nightly 使用 FFTW 3.3.10 单精度 ARM64 NEON 静态 PIC；可显式关闭回退到便携内部 FFT |
 | 插件产物 | libfy4_ewaib_support.so |
 | 导出入口 | 全局 loader |
 | ELF LOAD 对齐 | 0x4000，即 16 KiB |
-| 去符号后大小 | 444,664 字节，约 434 KiB |
-| Android 设备加载、解码和性能 | 尚未验证 |
+| SO 大小 | 随工具链、链接和 strip 结果变化；不记录旧构建的固定大小 |
+| Android 设备加载、解码和性能 | 尚未验证；没有设备吞吐、温度或长时间运行证据 |
 
 完整插件已使用官方 APK 中的真实核心库和界面库链接成功，没有使用假宿主库，也没有忽略未解析符号来绕过链接。官方宿主使用较旧 NDK 构建，本次使用 NDK 27，最终 C++ ABI、异常和运行时行为仍须在目标设备验证。插件自身的 16 KiB 对齐不能证明旧宿主 APK 及其全部依赖支持 16 KiB 页设备。
 
@@ -35,7 +35,7 @@ Set-Location 'D:\0jfglzs-pt-project\lzh173-sat-research\fy2-lrit\EWAIB-sd-plugin
 - CMake 与 Ninja。本次使用 `D:\MSYS2\ucrt64\bin` 中的程序。
 - SatDump 1.2.2 头文件。本次使用 `D:\SatDump\include\satdump`，上层 include 目录提供 Volk 等头文件。
 - 同版本、同 ABI 的 Android `libsatdump_core.so` 与 `libsatdump_interface.so`。
-- 可选：同 ABI、支持 PIC 的 FFTW3f 库及头文件。
+- 复现当前 nightly 后端：使用 [scripts/build-android-fftw.sh](scripts/build-android-fftw.sh) 构建匹配 ABI 的 FFTW3f 静态 PIC 库及头文件。便携 FFT 版本可省略此项。
 
 Windows SDK 头文件在本次 Android 编译中可用，但它的 Windows `.lib`、`.dll` 不能用于 Android 链接。优先使用与目标宿主完全对应的源码头文件和依赖。
 
@@ -84,7 +84,16 @@ with ZipFile(root / 'SatDump_Android_1.2.2.apk') as apk:
 
 ## 4. 编译完整插件 SO
 
-以下是本次实际成功的构建参数：
+先构建与当前 nightly 配置一致的 FFTW 后端。在仓库根目录的 Bash 环境运行（Linux、macOS，或 Windows 的 MSYS/Git Bash；需要 `curl`、`sha256sum`、`tar`、`make`、`awk`、`grep`，路径不能包含空白）：
+
+```bash
+bash scripts/build-android-fftw.sh \
+  --ndk 'D:/AndroidSDK/ndk/27.0.12077973' --jobs 2
+```
+
+Linux/macOS 请将 `--ndk` 替换为本机 NDK 27.0.12077973 路径，也可通过 `ANDROID_NDK_HOME` 或 `ANDROID_NDK_ROOT` 指定。脚本下载并校验固定 SHA-256 的 FFTW 3.3.10 发布包，使用其 `configure` 启用单精度、NEON、静态 PIC，关闭 FFTW 线程/OpenMP；候选并行仍由插件自己的 worker pool 提供。默认输出为 `build/android-fftw/install/include/fftw3.h` 和 `build/android-fftw/install/lib/libfftw3f.a`，可用 `--work-dir`、`--prefix` 修改目录。脚本检查生成配置、所有归档对象的 ELF64/AArch64 架构、NEON codelet 选择，并以严格符号解析链接一个共享库来检查 PIC 和意外动态依赖；它不在设备上运行 FFTW。
+
+然后回到 PowerShell，使用真实 Android 宿主库构建完整插件：
 
 ```powershell
 .\scripts\build-android.ps1 `
@@ -93,6 +102,8 @@ with ZipFile(root / 'SatDump_Android_1.2.2.apk') as apk:
   -SatDumpInclude 'D:\SatDump\include\satdump' `
   -SatDumpLibrary "$PWD\build\android-sdk\arm64-v8a\libsatdump_core.so" `
   -SatDumpInterfaceLibrary "$PWD\build\android-sdk\arm64-v8a\libsatdump_interface.so" `
+  -FftwInclude "$PWD\build\android-fftw\install\include" `
+  -FftwLibrary "$PWD\build\android-fftw\install\lib\libfftw3f.a" `
   -CMake 'D:\MSYS2\ucrt64\bin\cmake.exe' `
   -Ninja 'D:\MSYS2\ucrt64\bin\ninja.exe' `
   -Jobs 3
@@ -106,13 +117,9 @@ build/android-arm64-v8a-plugin/libfy4_ewaib_support.so
 
 官方 1.2.2 APK 没有 `libc++_shared.so` 依赖，因此本次完整插件选择 `c++_static`。脚本默认值仍为 `c++_shared`，适用于采用共享 C++ 运行库的其他宿主。不要只因静态链接成功就认定跨库 C++ ABI 已完全兼容。
 
-若启用 FFTW，在上述命令中同时增加：
+上述命令显式启用 FFTW，与当前 nightly 的后端选择一致。FFTW 必须匹配目标 ABI，并可用于共享库链接；不能使用 Windows FFTW import library。静态链接 FFTW 不需要在 APK 另放 `libfftw3f.so`。`EWAIB_USE_FFTW=ON` 缺少有效库时会配置失败，不会静默回退。
 
-```powershell
--FftwInclude '<FFTW头文件目录>' -FftwLibrary '<arm64-v8a的libfftw3f.a>'
-```
-
-FFTW 必须匹配目标 ABI，并可用于共享库链接。不能使用 Windows FFTW import library。当前交付件未启用 FFTW，Windows 版本的性能验收结果不能直接外推至 Android。
+如需便携内部 FFT 版本，删除 `-FftwInclude` 和 `-FftwLibrary` 两项；PowerShell 脚本会显式传入 `EWAIB_USE_FFTW=OFF`。直接使用 CMake 则必须自行指定 `-DEWAIB_USE_FFTW=OFF`。这是独立的构建选择，不保证能解决宿主 C++ ABI 或加载问题。Windows 版本的性能结果不能直接外推至 Android。
 
 脚本还支持 `-ExtraIncludes` 补充依赖头目录，以及其他 ABI；本次仅验证 arm64-v8a。更换 NDK、ABI 或 C++ 运行库时，建议使用新的构建目录，避免旧缓存混入。
 
@@ -210,7 +217,11 @@ add_subdirectory("/path/to/EWAIB-sd-plugin" "${CMAKE_BINARY_DIR}/ewaib")
 
 构建后签名 APK，再安装至设备。修改现有 APK 会使原签名失效；不同签名无法直接覆盖安装原应用。这里未执行 APK 重打包、签名或设备安装，不提供已验证的 APK 成品。
 
-## 8. 设备验收
+## 8. 当前移动端实现与设备验收
+
+当前代码复用每线程、每 FFT 长度的计划与 `fftwf_malloc` 对齐工作区；live IQ 队列最多保留 8 个可复用块，每块容量不超过 1,048,576 个复采样，减少常见输入块的重复分配。队列仍按容量丢弃最旧数据并报告丢样，不承诺过载下无损。UI 根据字体与可用宽度切换两列或堆叠统计，显示 Real-time factor、Input backlog、Dropped samples，并在 Performance details 中显示 FFT backend、Workers、Overruns 和解码时间预算。这些是源码实现事实，没有 Android 手机上的速度、内存、温升或视觉验收证据。
+
+桌面 FFTW 对 2.88 Msps、1 秒 fixture、Both IQ / Both LDRO、2 workers 的两次观测总时间为 527.8198 / 384.8521 ms；这是同一当前版本的两次运行，不是旧版/新版基线对比，也不是 Android 设备性能。仅将该 2.88 Msps fixture 的 `fs` 改成 1.5 Msps 不会重采样，不能作为有效的 1.5 Msps 性能或解码证据。详见 [PERFORMANCE.md](PERFORMANCE.md)。
 
 设备连接后，至少验证：
 

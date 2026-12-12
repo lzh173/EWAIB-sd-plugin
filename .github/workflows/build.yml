@@ -118,6 +118,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libvolk-dev ninja-build libfftw3-dev
+      - name: Test FFTW numerical kernels
+        run: |
+          cmake -S . -B build/fftw-tests -G Ninja \
+            -DEWAIB_BUILD_PLUGIN=OFF -DEWAIB_USE_FFTW=ON \
+            -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/fftw-tests --parallel 2
+          ctest --test-dir build/fftw-tests --output-on-failure
       - name: Fetch official SatDump Linux runtime
         run: python3 scripts/prepare-ci-sdk.py linux
       - name: Configure plugin
@@ -203,6 +210,14 @@ jobs:
           "$llvm/llvm-readelf" -h build/android/libfy4_ewaib_support.so
           "$llvm/llvm-readelf" -d build/android/libfy4_ewaib_support.so
           "$llvm/llvm-nm" -D --defined-only build/android/libfy4_ewaib_support.so | grep -E ' T loader$'
+          # Verify the final plugin retained NEON codelets and binds every FFTW
+          # call privately instead of importing an incompatible host FFTW.
+          "$llvm/llvm-nm" --defined-only build/android/libfy4_ewaib_support.so > build/android-symbols.txt
+          grep -E 'fftwf_.*neon' build/android-symbols.txt
+          "$llvm/llvm-nm" -D build/android/libfy4_ewaib_support.so > build/android-dynamic-symbols.txt
+          if grep -E '[[:space:]]fftwf_' build/android-dynamic-symbols.txt; then
+            echo 'Unexpected public or host-resolved FFTW symbol'; exit 1
+          fi
           mkdir -p build/package/lib/arm64-v8a build/package/pipelines
           cp build/android/libfy4_ewaib_support.so build/package/lib/arm64-v8a/
           "$llvm/llvm-strip" --strip-unneeded build/package/lib/arm64-v8a/libfy4_ewaib_support.so

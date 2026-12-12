@@ -36,6 +36,9 @@ public:
         : capacity_samples_(capacity_samples) {
         if (capacity_samples == 0)
             throw std::invalid_argument("LiveIqQueue capacity must be positive");
+        // Reserve before accepting any input: recycling during eviction must
+        // not allocate after queue accounting has already changed.
+        recycled_.reserve(8);
     }
     LiveIqQueue(const LiveIqQueue&) = delete;
     LiveIqQueue& operator=(const LiveIqQueue&) = delete;

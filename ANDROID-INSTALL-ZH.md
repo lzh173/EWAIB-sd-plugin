@@ -30,6 +30,8 @@ SatDump 1.2.2 从 `ApplicationInfo.nativeLibraryDir` 发现原生插件。单独
 
 ## 当前验证状态
 
-Actions 已验证 arm64 SO 编译、真实宿主库链接、ELF 架构和导出入口，并生成校验文件。**尚未验证 Android 设备上的 APK 集成、插件加载、实际解码和性能。** 当前 nightly Android 包使用固定 FFTW 3.3.10、arm64 NEON、静态 PIC 后端；若宿主 ABI 或构建链不匹配，需回退到 `EWAIB_USE_FFTW=OFF` 的便携 FFT 版本。nightly 是自动生成的预发布，适合测试；测试通过后再用于持续接收。
+已有 arm64 SO 编译、真实宿主库链接、ELF 架构和导出入口检查；当前 Actions 配置构建固定 FFTW 3.3.10 单精度 arm64 NEON 静态 PIC 后端，并为包生成校验文件。静态 FFTW 不需要额外分发 `libfftw3f.so`。复现构建先运行 [scripts/build-android-fftw.sh](scripts/build-android-fftw.sh)，再将其 include 和 `libfftw3f.a` 路径传给插件构建；完整命令见 [ANDROID.md](ANDROID.md)。`EWAIB_USE_FFTW=ON` 缺少有效库时会配置失败；若有意使用便携内部 FFT，必须显式关闭该选项，这不保证解决宿主 ABI 问题。
+
+**尚未验证 Android 设备上的 APK 集成、插件加载、实际解码、吞吐、温度或长时间内存占用，没有设备性能证据。** 当前代码包含对齐 FFT 工作区、可复用 live IQ 块池和窄窗口 UI，但不能据此宣称手机端已达到实时解码。桌面 2.88 Msps、1 秒 fixture、Both IQ / Both LDRO、2 workers 的 527.8198 / 384.8521 ms 是同一当前版本的两次观测，不是基线比较或设备性能；把该 fixture 的采样率参数改为 1.5 Msps 不会重采样，不能作为 1.5 Msps 证据。nightly 是自动生成的预发布，适合测试；测试通过后再用于持续接收。
 
 本插件使用 NDK 27 构建，官方 1.2.2 宿主使用较旧工具链；最终跨库 C++ ABI 需以设备实测为准。SO 的 16 KiB 段对齐不代表整个旧版宿主 APK 及其所有依赖支持 16 KiB 页设备。
