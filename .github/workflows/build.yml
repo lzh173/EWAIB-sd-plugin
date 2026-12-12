@@ -46,6 +46,8 @@ jobs:
           ref: '1.2.2'
           path: build/satdump-source
           submodules: false
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
       - name: Install header dependencies and NDK
         run: |
           sudo apt-get update -qq
