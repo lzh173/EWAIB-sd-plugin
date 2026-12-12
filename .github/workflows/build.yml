@@ -65,7 +65,7 @@ jobs:
         run: python scripts/prepare-ci-sdk.py windows
       - name: Generate import libraries
         shell: pwsh
-        run: .\scripts\prepare-windows-sdk.ps1 -SdkRoot "$PWD\build\ci-sdk"
+        run: .\scripts\prepare-windows-sdk.ps1 -SdkRoot "$PWD\build\ci-sdk" -Python (Get-Command python.exe).Source
       - name: Configure plugin
         shell: pwsh
         run: |

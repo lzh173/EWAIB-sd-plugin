@@ -7,7 +7,9 @@ Run from any directory. Defaults are relative to the repository, not the shell.
 Requires Python 3 and MSVC dumpbin.exe/lib.exe (Developer PowerShell, or vswhere).
 The portable download/extraction remains owned by prepare-ci-sdk.py windows.
 Only build/ci-sdk is populated; SatDump source headers must be supplied by CMake.
-FFTW's header is pinned to its upstream 3.3.10 tag. No VOLK shim is installed.
+FFTW's header is pinned to its upstream 3.3.10 tag. VOLK headers are generated
+from a caller-provided gnuradio/volk v3.1.2 checkout (pip install mako==1.3.10).
+No native VOLK build, cpu_features submodule, or hand-written shim is needed.
 .EXAMPLE
 ./scripts/prepare-windows-sdk.ps1
 .EXAMPLE
@@ -196,7 +198,7 @@ def read_exports(path):
             raise RuntimeError(f'Export RVA {rva:x} has no section')
         is_data = not bool(section[4] & 0x20000000)  # IMAGE_SCN_MEM_EXECUTE
         for name in names.get(i, [None]):
-            if name is not None and (not name or any(c in name for c in '\r\n\"')):
+            if name is not None and (not name or any(c.isspace() or c in '\"=;' for c in name)):
                 raise RuntimeError(f'Unsupported export name: {name!r}')
             exports.append((name, base + i, rva, is_data))
     return exports
@@ -243,7 +245,7 @@ for dllname in ('satdump_core.dll', 'fftw3f.dll'):
         raise RuntimeError(f'dumpbin/PE export mismatch for {dll}')
     lines = [f'LIBRARY "{dll.name}"', 'EXPORTS']
     for name, ordinal, rva, is_data in exports:
-        entry = f'    "{name}" @{ordinal}' if name is not None else f'    __ordinal_{ordinal} @{ordinal} NONAME'
+        entry = f'    {name} @{ordinal}' if name is not None else f'    __ordinal_{ordinal} @{ordinal} NONAME'
         lines.append(entry + (' DATA' if is_data else ''))
     definition = libdir / (stem + '.def')
     definition.write_text('\n'.join(lines) + '\n', encoding='ascii')
